@@ -18,7 +18,13 @@ is kept:
 
 Namespaces listed in APPLY_SKIP_NAMESPACES (comma separated, from env.ini) are left out
 entirely, for components a cluster deliberately does not run.
+
+When JWA_GPU_AFFINITY is set in env.ini (comma-separated "configKey=gpuProduct" or
+"configKey:displayName=gpuProduct", with "|" for multiple values), jupyter-web-app's
+spawner_ui_config.yaml affinityConfig.options is replaced in-flight and its ConfigMap hash
+suffix (plus the Deployment reference) is updated accordingly.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -29,15 +35,126 @@ import yaml
 CREATE_ONLY = {
     ("ConfigMap", "kubeflow", "kubeflow-announcements"),
     ("ConfigMap", "kubeflow", "qnap-config"),
+    # Billing rates are edited from the AI_Centre_Admin web page.
+    ("ConfigMap", "cgu", "node-resource-monitor-config"),
+    ("ConfigMap", "cgu", "node-resource-monitor-config-v71"),
 }
 WEBHOOK_KINDS = {"MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"}
 RULES_OWNED_BY_CONTROLLER = (".knative.dev",)  # webhook configuration name suffixes
 FAILURE_POLICY_OWNED_BY_CONTROLLER = ("istio-validator",)  # webhook configuration name prefixes
 SKIP_NAMESPACES = {n.strip() for n in os.environ.get("APPLY_SKIP_NAMESPACES", "").split(",") if n.strip()}
+JWA_NAMESPACE = "kubeflow"
+JWA_CONFIGMAP_PREFIX = "jupyter-web-app-config-"
+JWA_SPAWNER_CONFIG_KEY = "spawner_ui_config.yaml"
 
 
 def log(message):
     print(f"[preserve-live-state] {message}", file=sys.stderr)
+
+
+def parse_jwa_gpu_affinity(raw):
+    """Parse JWA_GPU_AFFINITY into jupyter-web-app affinityConfig.options entries."""
+    if not raw or not raw.strip():
+        return None
+    options = []
+    seen_keys = set()
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(
+                f"Invalid JWA_GPU_AFFINITY entry {item!r}: expected 'configKey=gpuProduct' "
+                f"or 'configKey:displayName=gpuProduct'"
+            )
+        lhs, rhs = item.split("=", 1)
+        if ":" in lhs:
+            config_key, display_name = lhs.split(":", 1)
+        else:
+            config_key, display_name = lhs, lhs
+        config_key = config_key.strip()
+        display_name = display_name.strip()
+        values = [v.strip() for v in rhs.split("|") if v.strip()]
+        if not config_key or not display_name or not values:
+            raise ValueError(
+                f"Invalid JWA_GPU_AFFINITY entry {item!r}: configKey, displayName, and gpuProduct must be non-empty"
+            )
+        if config_key in seen_keys:
+            raise ValueError(f"Duplicate configKey {config_key!r} in JWA_GPU_AFFINITY")
+        seen_keys.add(config_key)
+        options.append(
+            {
+                "configKey": config_key,
+                "displayName": display_name,
+                "affinity": {
+                    "nodeAffinity": {
+                        "requiredDuringSchedulingIgnoredDuringExecution": {
+                            "nodeSelectorTerms": [
+                                {
+                                    "matchExpressions": [
+                                        {
+                                            "key": "nvidia.com/gpu.product",
+                                            "operator": "In",
+                                            "values": values,
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                },
+            }
+        )
+    if not options:
+        raise ValueError("JWA_GPU_AFFINITY has no valid entries")
+    return options
+
+
+def apply_jwa_gpu_affinity(docs, options):
+    if not options:
+        return
+    renames = {}
+    for doc in docs:
+        if doc.get("kind") != "ConfigMap":
+            continue
+        metadata = doc.get("metadata") or {}
+        if metadata.get("namespace") != JWA_NAMESPACE:
+            continue
+        name = metadata.get("name", "")
+        if not name.startswith(JWA_CONFIGMAP_PREFIX):
+            continue
+        data = doc.get("data") or {}
+        if JWA_SPAWNER_CONFIG_KEY not in data:
+            continue
+        spawner_cfg = yaml.safe_load(data[JWA_SPAWNER_CONFIG_KEY]) or {}
+        defaults = spawner_cfg.setdefault("spawnerFormDefaults", {})
+        affinity_cfg = defaults.setdefault("affinityConfig", {"readOnly": False, "value": ""})
+        affinity_cfg["options"] = options
+        valid_keys = {opt["configKey"] for opt in options}
+        if affinity_cfg.get("value") and affinity_cfg["value"] not in valid_keys:
+            affinity_cfg["value"] = ""
+        data[JWA_SPAWNER_CONFIG_KEY] = yaml.safe_dump(spawner_cfg, sort_keys=False)
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        new_name = f"{JWA_CONFIGMAP_PREFIX}{digest}"
+        if new_name != name:
+            metadata["name"] = new_name
+            renames[name] = new_name
+        keys_str = ", ".join(opt["configKey"] for opt in options)
+        log(f"customize {JWA_NAMESPACE}/{new_name} affinityConfig.options=[{keys_str}]")
+
+    if not renames:
+        return
+    for doc in docs:
+        if doc.get("kind") != "Deployment":
+            continue
+        metadata = doc.get("metadata") or {}
+        if metadata.get("namespace") != JWA_NAMESPACE:
+            continue
+        volumes = ((((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("volumes")) or []
+        for vol in volumes:
+            cm = vol.get("configMap")
+            if isinstance(cm, dict) and cm.get("name") in renames:
+                cm["name"] = renames[cm["name"]]
 
 
 def get_live(kind, namespace, name):
@@ -74,6 +191,15 @@ def keep_crd_ca_bundle(doc, live):
 
 
 def main():
+    try:
+        jwa_affinity_options = parse_jwa_gpu_affinity(os.environ.get("JWA_GPU_AFFINITY", ""))
+    except ValueError as exc:
+        log(str(exc))
+        sys.exit(1)
+
+    if "--validate-env" in sys.argv[1:]:
+        return
+
     out = []
     for doc in yaml.safe_load_all(sys.stdin):
         if not doc:
@@ -101,6 +227,7 @@ def main():
             elif kind == "ClusterRole" and "rules" in live:
                 doc["rules"] = live["rules"]
         out.append(doc)
+    apply_jwa_gpu_affinity(out, jwa_affinity_options)
     yaml.safe_dump_all(out, sys.stdout, sort_keys=False)
 
 

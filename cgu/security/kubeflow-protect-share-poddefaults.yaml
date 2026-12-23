@@ -1,0 +1,48 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubeflow-protect-share-poddefaults
+  annotations:
+    policies.kyverno.io/title: Protect admin-managed share PodDefaults
+    policies.kyverno.io/description: >-
+      禁止使用者建立、修改或刪除 groupshare / namespace-share 這兩個 PodDefault，
+      避免使用者自行改寫 NFS 核准路徑。
+spec:
+  validationFailureAction: Enforce  # SECURITY_POLICY_ACTION (apply.sh syncs this from env.ini)
+  background: false
+  failurePolicy: Fail
+  webhookTimeoutSeconds: 10
+  rules:
+  - name: protect-share-poddefaults
+    match:
+      any:
+      - resources:
+          kinds: ["kubeflow.org/v1alpha1/PodDefault"]
+          names: ["groupshare", "namespace-share"]
+          operations: ["CREATE", "UPDATE", "DELETE"]
+          namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: kubeflow-profile
+    exclude:
+      any:
+      - subjects:
+        - kind: ServiceAccount
+          name: groupshare-controller
+          namespace: kubeflow
+        - kind: ServiceAccount
+          name: namespace-share-controller
+          namespace: kubeflow
+        - kind: ServiceAccount
+          name: backend-service-account
+          namespace: ldap
+        - kind: ServiceAccount
+          name: namespace-controller
+          namespace: kube-system
+        - kind: ServiceAccount
+          name: generic-garbage-collector
+          namespace: kube-system
+        - kind: Group
+          name: system:masters
+    validate:
+      message: "groupshare / namespace-share PodDefault 由管理員管理，使用者不可建立、修改或刪除。"
+      deny: {}

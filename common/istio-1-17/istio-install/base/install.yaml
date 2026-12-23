@@ -1670,7 +1670,8 @@ data:
         "variant": ""
       },
       "istio_cni": {
-        "enabled": false
+        "enabled": true,
+        "chained": true
       },
       "revision": "",
       "sidecarInjectorWebhook": {

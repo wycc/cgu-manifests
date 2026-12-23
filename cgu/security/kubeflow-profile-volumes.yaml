@@ -1,0 +1,73 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubeflow-profile-volumes
+  annotations:
+    policies.kyverno.io/title: Kubeflow Profile Volume Restrictions
+    policies.kyverno.io/description: >-
+      使用者 namespace 只能使用安全的 volume 類型；NFS 只能掛載管理員在該 namespace
+      的 PodDefault (groupshare / namespace-share) 中核准的路徑，且唯讀路徑必須唯讀掛載。
+    pod-policies.kyverno.io/autogen-controllers: none
+spec:
+  validationFailureAction: Enforce  # SECURITY_POLICY_ACTION (apply.sh syncs this from env.ini)
+  background: true
+  failurePolicy: Fail
+  webhookTimeoutSeconds: 10
+  rules:
+  - name: allowed-volume-types
+    match:
+      any:
+      - resources:
+          kinds: ["Pod"]
+          namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: kubeflow-profile
+    validate:
+      message: "只允許 configMap/csi/downwardAPI/emptyDir/ephemeral/persistentVolumeClaim/projected/secret/nfs 類型的 volume。"
+      deny:
+        conditions:
+          all:
+          - key: "{{ request.object.spec.volumes[].keys(@)[] || `[]` }}"
+            operator: AnyNotIn
+            value: ["name","configMap","csi","downwardAPI","emptyDir","ephemeral","persistentVolumeClaim","projected","secret","nfs"]
+  - name: nfs-only-approved-paths
+    match:
+      any:
+      - resources:
+          kinds: ["Pod"]
+          namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: kubeflow-profile
+    preconditions:
+      all:
+      - key: "{{ length(request.object.spec.volumes[?nfs] || `[]`) }}"
+        operator: GreaterThan
+        value: 0
+    context:
+    - name: approved
+      apiCall:
+        urlPath: "/apis/kubeflow.org/v1alpha1/namespaces/{{request.namespace}}/poddefaults"
+        jmesPath: "items[?metadata.name=='groupshare' || metadata.name=='namespace-share'].spec.volumes[] | [?nfs].nfs"
+    validate:
+      foreach:
+      - list: "request.object.spec.volumes[?nfs]"
+        deny:
+          conditions:
+            any:
+            - key: "{{ element.nfs.server }}"
+              operator: NotEquals
+              value: "120.126.23.7"  # QNAP_IP (apply.sh syncs this from env.ini)
+            - key: "{{ element.nfs.path }}"
+              operator: AnyNotIn
+              value: "{{ approved[].path }}"
+      - list: "request.object.spec.volumes[?nfs]"
+        deny:
+          conditions:
+            all:
+            - key: "{{ element.nfs.readOnly || `false` }}"
+              operator: Equals
+              value: false
+            - key: "{{ element.nfs.path }}"
+              operator: AnyNotIn
+              value: "{{ approved[?readOnly != `true`].path || `[]` }}"
+      message: "NFS volume 必須是 QNAP NFS server 上此 namespace 的 PodDefault (groupshare/namespace-share) 核准路徑，且唯讀路徑必須設定 readOnly: true。"

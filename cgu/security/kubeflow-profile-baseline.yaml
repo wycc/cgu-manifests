@@ -1,0 +1,40 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubeflow-profile-baseline
+  annotations:
+    policies.kyverno.io/title: Kubeflow Profile Baseline (+IPC_LOCK, hostIPC)
+    policies.kyverno.io/description: >-
+      Kubeflow 使用者 namespace 必須符合 PSS Baseline，僅允許額外的 IPC_LOCK capability 與 hostIPC（jupyter-web-app 的 Notebook 範本需要）。
+spec:
+  validationFailureAction: Enforce  # SECURITY_POLICY_ACTION (apply.sh syncs this from env.ini)
+  background: true
+  failurePolicy: Fail
+  webhookTimeoutSeconds: 10
+  rules:
+  - name: baseline-allow-ipc-lock-hostipc
+    match:
+      any:
+      - resources:
+          kinds: ["Pod"]
+          namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: kubeflow-profile
+    validate:
+      podSecurity:
+        level: baseline
+        version: v1.26
+        exclude:
+        - controlName: Capabilities
+          images: ["*"]
+          restrictedField: spec.containers[*].securityContext.capabilities.add
+          values: ["IPC_LOCK"]
+        - controlName: Capabilities
+          images: ["*"]
+          restrictedField: spec.initContainers[*].securityContext.capabilities.add
+          values: ["IPC_LOCK"]
+        # Notebooks from the jupyter-web-app templates set hostIPC: true. hostNetwork / hostPID
+        # stay forbidden.
+        - controlName: Host Namespaces
+          restrictedField: spec.hostIPC
+          values: ["true"]
