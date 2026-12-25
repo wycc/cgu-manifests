@@ -11,3 +11,8 @@
 [._]s[a-rt-v][a-z]
 [._]ss[a-gi-z]
 [._]sw[a-p]
+
+# 各叢集的正式設定（含 QNAP 帳密），改放在 GitHub Environments：cgu-25 / cgu-4 / cgu-6
+env.ini
+env.ini.*
+!env.ini.example

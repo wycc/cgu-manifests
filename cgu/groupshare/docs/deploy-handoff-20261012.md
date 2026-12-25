@@ -145,7 +145,7 @@ bash cgu/groupshare/scripts/check.sh env.ini
 
 controller 換版後，掛著舊目錄的 Notebook 會被標記需重啟（`check.sh` 第 6 段）。等這些 Notebook 都重啟過，確認 4 個舊目錄仍是空的再刪除；若使用者在重啟前寫了檔案，搬到對應的新目錄。
 
-**不要只為了 GroupShare 在 .6 跑整個 `apply.sh`**：它會刪除重建 `istio-ingressgateway`，全體使用者會短暫斷線。
+**不要只為了 GroupShare 在 .6 跑整個 `apply.sh`**：它會套用所有元件，有變動的都會重啟。（2026-12 更正：`istio-ingressgateway` 的 Service 現在只有在類型不是 ClusterIP 時才會刪除重建，那時全體使用者會短暫斷線；不再是每次都重建。）
 
 ### 4. 10.100.1.4（新環境）
 
@@ -154,9 +154,12 @@ controller 換版後，掛著舊目錄的 Notebook 會被標記需重啟（`chec
 ```bash
 cd <cgu-manifests>
 git fetch origin && git merge origin/groupshare-deploy-fix-20261012
-cp env.ini.4 env.ini
+cp <repo 以外的備份>/env.ini.4 env.ini && chmod 600 env.ini
 ./apply.sh
 ```
+
+2026-12 更新：`env.ini*` 已移出 git，合併時會被刪除，所以**合併前**要先備份到 repo 以外的地方；`env.ini` 也多了必填和建議設定的項目。
+執行 `apply.sh` 前先照 [docs/README.md 的「切換順序（正式環境）」](../../../docs/README.md#待處理事項)做。
 
 **10.100.1.4 要先更新 controller、再換後端**（與 .6 相反）：.4 的 Profile 目前都沒有群組 annotation；若先換後端，對帳會寫入群組，而舊版 controller 仍用舊規則，`馬誠佑_lab`、`楊智淵_lab`、`張賢宗_lab`、`林英嘉_lab` 會掛到同一個 `lab` 資料夾。`./apply.sh` 會同時更新兩者，順序沒有問題。
 

@@ -1,0 +1,119 @@
+# 映像檔 CI/CD：建置 CGU 自己的映像檔、推到 GHCR，再把新 tag 寫進 argocd/sim-images.yaml。
+# 這個 commit 推上 argocd-10-layers 之後，模擬環境的 Argo CD 會自動換成新映像檔。
+# 正式環境的 YAML 不會被改動。
+#
+# 只有程式碼包在映像檔裡的才需要建置：
+#   groupshare-webhook   cgu/groupshare/webhook 的 Dockerfile 與 requirements（程式碼由 ConfigMap 掛載）
+# groupshare / namespace-share controller 和 monitor v71 的程式碼也是 ConfigMap 掛載，改 code 直接 push 即可，不需重建映像檔。
+# 但 monitor v71 的 ConfigMap 名稱固定（沒有雜湊尾碼），同步後 Pod 不會自己換，要手動執行
+# kubectl -n cgu rollout restart deploy/node-resource-monitor-v71。
+# monitor v71 的映像檔（只有套件）是手動建置的，見 cgu/monitor/v71/README.md。
+name: images
+
+on:
+  push:
+    branches: [argocd-10-layers]
+    paths:
+      - cgu/groupshare/webhook/**
+      - cgu/groupshare/requirements-groupshare.txt
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 要重新建置的映像檔
+        type: choice
+        default: all
+        options: [all, groupshare-webhook]
+
+permissions:
+  contents: write    # 把新 tag commit 回分支
+  packages: write    # 推到 ghcr.io
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  KUSTOMIZE_VERSION: v5.4.2
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/argocd-10-layers'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: 登入 GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: 建置並推送有變動的映像檔
+        id: build
+        env:
+          BEFORE: ${{ github.event.before }}
+          WANT: ${{ inputs.image }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_SHA::7}"
+          REG="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          # 名稱 | build context | Dockerfile | manifests 裡原本的映像檔名稱 | 監看的路徑
+          IMAGES=(
+            "groupshare-webhook|cgu/groupshare|cgu/groupshare/webhook/Dockerfile|docker.io/cguaicadmin/groupshare-webhook|cgu/groupshare/webhook cgu/groupshare/requirements-groupshare.txt"
+          )
+          overrides=()
+          for entry in "${IMAGES[@]}"; do
+            IFS='|' read -r name ctx dockerfile orig watch <<<"$entry"
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              [ "$WANT" = all ] || [ "$WANT" = "$name" ] || continue
+            elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+                 && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              # shellcheck disable=SC2086
+              git diff --quiet "$BEFORE" "$GITHUB_SHA" -- $watch && { echo "skip $name（沒有變動）"; continue; }
+            fi
+            ref="$REG/$name:$TAG"
+            echo "::group::build $ref"
+            docker build -f "$dockerfile" -t "$ref" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" "$ctx"
+            docker push "$ref"
+            echo "::endgroup::"
+            overrides+=("$orig=$ref")
+          done
+          echo "overrides=${overrides[*]}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v6
+        if: steps.build.outputs.overrides != ''
+        with:
+          python-version: '3.12'
+
+      - name: 安裝 kustomize 與 PyYAML
+        if: steps.build.outputs.overrides != ''
+        run: |
+          curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" \
+            | sudo tar xz -C /usr/local/bin kustomize
+          python -m pip install --quiet pyyaml
+
+      - name: 更新 sim-images.yaml、重新產生並驗證 Argo CD Application
+        if: steps.build.outputs.overrides != ''
+        env:
+          OVERRIDES: ${{ steps.build.outputs.overrides }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          python3 argocd/set-sim-image.py $OVERRIDES
+          python3 argocd/gen.py
+          python3 argocd/verify.py .
+
+      - name: commit 回 argocd-10-layers（觸發 Argo CD 部署）
+        if: steps.build.outputs.overrides != ''
+        env:
+          OVERRIDES: ${{ steps.build.outputs.overrides }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add argocd/
+          git diff --cached --quiet && { echo "沒有變更"; exit 0; }
+          git commit -m "images: deploy ${GITHUB_SHA::7} to simulation" -m "$(echo "$OVERRIDES" | tr ' ' '\n')"
+          git pull --rebase origin argocd-10-layers
+          git push origin HEAD:argocd-10-layers

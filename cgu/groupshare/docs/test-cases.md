@@ -5,7 +5,7 @@
 執行：
 
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin/groupshare
+cd "$AI_LDAP_ADMIN/groupshare"   # $AI_LDAP_ADMIN = 你 clone AI_LDAP_admin repo 的位置
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 

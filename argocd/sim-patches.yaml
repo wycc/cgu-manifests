@@ -1,0 +1,147 @@
+# Simulation-only kustomize patches, keyed by the repo path of the Application source they go on.
+# gen.py adds them to spec.sources[].kustomize.patches; verify.py checks each one changes something
+# and that no production address is left in the render.
+#
+# Rule: keep upstream behaviour, only redirect what would reach production
+#   production QNAP NFS (server and path)               ->  sim NFS 192.168.123.11:/srv/nfs/shared
+#   production QNAP API + credentials (qnap-config)     ->  192.168.123.11 with dummy credentials
+# plus the few changes a fresh simulation cluster needs to become Healthy (marked SIM-ONLY).
+
+# ldap backend mounts the groupshare NFS read-write (apply.sh sed, from env.ini QNAP_IP/QNAP_MOUNT)
+common/dex/overlays/ldap-backend:
+- target: {group: apps, kind: Deployment, name: backend-deployment, namespace: ldap}
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata: {name: backend-deployment, namespace: ldap}
+    spec:
+      template:
+        spec:
+          volumes:
+          - name: groupshare-storage
+            nfs: {server: 192.168.123.11, path: /srv/nfs/shared}
+
+# SIM-ONLY: no LoadBalancer implementation in the sim; a pending LoadBalancer never turns Healthy
+common/dex/overlays/pod-killer:
+- target: {kind: Service, name: pod-killer-service, namespace: pod-killer-ns}
+  patch: |-
+    - op: replace
+      path: /spec/type
+      value: ClusterIP
+
+# SIM-ONLY: no ingress controller in the sim and the hosts are placeholders (*.example);
+# an Ingress without an address stays Progressing forever in Argo CD.
+common/dex/overlays/ldap-server:
+- target: {kind: Ingress, name: openldap-.*}
+  patch: |-
+    $patch: delete
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata: {name: ignored}
+
+# JWA builds PVs for template clones from sample_pv.yaml; the code reads the copy baked into the
+# image (/src/apps/common/yaml/sample_pv.yaml), so rewrite the ConfigMap copy AND mount it over the
+# image's file.
+apps/jupyter/jupyter-web-app/upstream/overlays/istio:
+- target: {version: v1, kind: ConfigMap, name: jupyter-web-app-config, namespace: kubeflow}
+  patch: |-
+    - op: replace
+      path: /data/sample_pv.yaml
+      value: |
+        apiVersion: v1
+        kind: PersistentVolume
+        metadata:
+          name: pvc-f0186330-ff26-4b6c-9ac3-6a63474041e9
+        spec:
+          accessModes:
+          - ReadWriteOnce
+          capacity:
+            storage: 10Gi
+          mountOptions:
+          - fsc
+          nfs:
+            path: /srv/nfs/shared/kubeflow-user-example-com-sdsafsa-volume-pvc-f0186330-ff26-4b6c-9ac3-6a63474041e9
+            server: 192.168.123.11
+          persistentVolumeReclaimPolicy: Retain
+          storageClassName: nfs-client
+          volumeMode: Filesystem
+- target: {group: apps, kind: Deployment, name: jupyter-web-app-deployment, namespace: kubeflow}
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: config-volume
+        mountPath: /src/apps/common/yaml/sample_pv.yaml
+        subPath: sample_pv.yaml
+        readOnly: true
+
+# qnap-config holds the production QNAP address and login (base64). qnap-controller copies it into a
+# Secret `qnap` in every profile namespace, which the notebook clone sidecar (qnapcopy) logs in with.
+cgu/qnap-controller:
+- target: {version: v1, kind: ConfigMap, name: qnap-config, namespace: kubeflow}
+  patch: |-
+    - op: replace
+      path: /data/ip
+      value: MTkyLjE2OC4xMjMuMTE=          # 192.168.123.11 (no QNAP API there)
+    - op: replace
+      path: /data/username
+      value: c2ltLXFuYXAtdXNlcg==          # sim-qnap-user
+    - op: replace
+      path: /data/password
+      value: c2ltLXFuYXAtcGFzc3dvcmQ=      # sim-qnap-password
+
+# SIM-ONLY: the ServiceMonitor and PrometheusRule CRDs come from kube-prometheus-stack, which is not part of
+# this repo. Without them the exporter still runs; it just is not scraped.
+cgu/monitor:
+- target: {group: monitoring.coreos.com, kind: ServiceMonitor, name: node-resource-monitor-v71, namespace: cgu}
+  patch: |-
+    $patch: delete
+    apiVersion: monitoring.coreos.com/v1
+    kind: ServiceMonitor
+    metadata: {name: node-resource-monitor-v71, namespace: cgu}
+- target: {group: monitoring.coreos.com, kind: PrometheusRule}
+  patch: |-
+    $patch: delete
+    apiVersion: monitoring.coreos.com/v1
+    kind: PrometheusRule
+    metadata: {name: ignored}
+
+# SIM-ONLY: pullimage pre-pulls every notebook image (10, many multi-GB) onto every node.
+# Production .4 (scaled to 0) and .6 (removed) do not run it either. Scale up to try it.
+cgu/daemonset_watcher:
+- target: {group: apps, kind: Deployment, name: pullimage, namespace: pullimage}
+  patch: |-
+    - op: replace
+      path: /spec/replicas
+      value: 0
+
+# groupshare / namespace-share PodDefault NFS defaults (apply.sh sed, from env.ini)
+cgu/groupshare:
+- target: {version: v1, kind: ConfigMap, name: groupshare-nfs-defaults}
+  patch: |-
+    - op: replace
+      path: /data/NFS_SERVER
+      value: "192.168.123.11"
+    - op: replace
+      path: /data/NFS_PATH
+      value: /srv/nfs/shared
+cgu/namespace_share:
+- target: {version: v1, kind: ConfigMap, name: namespace-share-nfs-defaults}
+  patch: |-
+    - op: replace
+      path: /data/NFS_SERVER
+      value: "192.168.123.11"
+    - op: replace
+      path: /data/NFS_PATH
+      value: /srv/nfs/shared/_namespaces
+
+# only NFS server the Kyverno volume policy accepts (apply.sh sed, from env.ini QNAP_IP)
+cgu/security:
+- target: {group: kyverno.io, kind: ClusterPolicy, name: kubeflow-profile-volumes}
+  patch: |-
+    - op: test
+      path: /spec/rules/1/name
+      value: nfs-only-approved-paths
+    - op: replace
+      path: /spec/rules/1/validate/foreach/0/deny/conditions/any/0/value
+      value: "192.168.123.11"

@@ -1,0 +1,18 @@
+# Dex's LDAP bind password (bindPW: $LDAP_BIND_PW in config-map.yaml) comes from Secret
+# auth/ldap-admin, which is created outside git: production by apply.sh from env.ini
+# (GitHub Environments secret LDAP_ADMIN_PASSWORD), the simulation by argocd/sim-ldap-secret.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+spec:
+  template:
+    spec:
+      containers:
+      - name: dex
+        env:
+        - name: LDAP_BIND_PW
+          valueFrom:
+            secretKeyRef:
+              name: ldap-admin
+              key: LDAP_ADMIN_PASSWORD

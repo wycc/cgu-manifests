@@ -1,0 +1,104 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-02-auth
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '2'
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kubeflow
+  sources:
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: common/oidc-client/oidc-authservice/base
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          kind: PersistentVolumeClaim
+          name: authservice-pvc
+        patch: "- op: replace\n  path: /spec/accessModes\n  value:\n  - ReadWriteMany\n- op: add\n  path: /spec/storageClassName\n  value: nfs-client\n"
+      - target:
+          kind: PersistentVolumeClaim
+        patch: "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n  name: any\n"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: common/dex/overlays/ldap
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: common/dex/overlays/ldap-backend
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          kind: PersistentVolumeClaim
+        patch: "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n  name: any\n"
+      - target:
+          group: apps
+          kind: Deployment
+          name: backend-deployment
+          namespace: ldap
+        patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: backend-deployment, namespace: ldap}\nspec:\n  template:\n    spec:\n      volumes:\n      - name: groupshare-storage\n        nfs: {server: 192.168.123.11, path: /srv/nfs/shared}"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: common/dex/overlays/ldap-server
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          kind: Ingress
+          name: openldap-.*
+        patch: '$patch: delete
+
+          apiVersion: networking.k8s.io/v1
+
+          kind: Ingress
+
+          metadata: {name: ignored}'
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: common/dex/overlays/pod-killer
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          kind: Service
+          name: pod-killer-service
+          namespace: pod-killer-ns
+        patch: "- op: replace\n  path: /spec/type\n  value: ClusterIP"
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+  - kind: PersistentVolumeClaim
+    jsonPointers:
+    - /spec

@@ -1,0 +1,21 @@
+# Values that differ between clusters. gen.py --cluster <name> reads clusters/<name>.yaml
+# (default: sim) and writes <outDir>/*.yaml and <rootApp>. Everything else is in gen.py and the same for every cluster.
+# A production cluster file needs the same keys; storage.* are the env.ini QNAP_* values of that cluster.
+name: sim
+repo: https://github.com/alfred141/cgu-manifests.git
+revision: argocd-10-layers            # every push to this branch is deployed (CD)
+project: cgu-sim
+projectDescription: CGU Kubeflow (alfred141/cgu-manifests) on the simulation cluster
+destinationServer: https://kubernetes.default.svc
+outDir: out                           # relative to argocd/; the root Application syncs argocd/<outDir>
+rootApp: root-app.yaml
+patches: sim-patches.yaml             # source path -> kustomize patches, added to that source
+images: sim-images.yaml               # extra kustomize image overrides (CI-built images)
+gpuAffinity: null                     # = JWA_GPU_AFFINITY, e.g. "A5000=NVIDIA-RTX-A5000,V100=Tesla-V100-SXM2-16GB"; null = the repo's default list
+skipNamespaces: []                    # = APPLY_SKIP_NAMESPACES, e.g. [pullimage]: not in the Applications, so existing objects are left alone
+storage:
+  nfsServer: 192.168.123.11           # = QNAP_IP        (sim: NFS export on k8s-master, sim-nfs.sh)
+  nfsPath: /srv/nfs/shared            # = QNAP_MOUNT
+  sharedNamespace: kf-storage         # = QNAP_SHARED_NAMESPACE
+  provisioner: nfs-subdir-external-provisioner   # = QNAP_NFS_DEPLOYMENT
+  deployProvisioner: true             # sim only: wave -1 installs the NFS provisioner chart (production already has one)

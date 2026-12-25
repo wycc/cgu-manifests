@@ -1,34 +1,8 @@
 ---
-# Source: openldap-stack-ha/templates/secret-ltb.yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: openldap-ltb-passwd
-  labels:
-    app: openldap
-    chart: openldap-4.1.1
-    release: openldap
-    heritage: Helm
-type: Opaque
-data:
-  LDAP_ADMIN_PASSWORD: "Tm90QFNlY3VyZVBhc3N3MHJk"
----
-# Source: openldap-stack-ha/templates/secret.yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: openldap
-  labels:
-    app: openldap
-    chart: openldap-4.1.1
-    release: openldap
-    heritage: Helm
-type: Opaque
-data:
-  LDAP_ADMIN_USERNAME: "YWRtaW4="
-  LDAP_ADMIN_PASSWORD: "Tm90QFNlY3VyZVBhc3N3MHJk"
-  LDAP_CONFIG_ADMIN_PASSWORD: "Tm90QFNlY3VyZVBhc3N3MHJk"
----
+# The LDAP admin password is NOT in git. Secret "ldap-admin" (keys LDAP_ADMIN_PASSWORD and
+# LDAP_CONFIG_ADMIN_PASSWORD) is created outside git: production by apply.sh from env.ini
+# (GitHub Environments secret LDAP_ADMIN_PASSWORD), the simulation by argocd/sim-ldap-secret.sh.
+# The chart's Secrets "openldap" and "openldap-ltb-passwd" were removed from this file.
 # Source: openldap-stack-ha/charts/ltb-passwd/templates/configmap-ldap.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -77,6 +51,7 @@ metadata:
     heritage: Helm
 data:
   LDAP_ROOT: dc=example,dc=org
+  LDAP_ADMIN_USERNAME: "admin"
   LDAP_EXTRA_SCHEMAS: cosine,inetorgperson,nis,syncprov,serverid,csyncprov,rep,bsyncprov,brep,acls
   LDAP_TLS_CERT_FILE: /opt/bitnami/openldap/certs/tls.crt
   LDAP_TLS_KEY_FILE: /opt/bitnami/openldap/certs/tls.key
@@ -105,6 +80,8 @@ metadata:
     release: openldap
     heritage: Helm
 data:
+  # rep.ldif and brep.ldif hold ${LDAP_...} placeholders; the StatefulSet's initContainer
+  # render-replication-ldif fills them in at pod start from Secret "ldap-admin" (memory emptyDir).
   # replication
   syncprov.ldif: |
     # Load syncprov module
@@ -132,9 +109,9 @@ data:
     dn: olcDatabase={0}config,cn=config
     changetype: modify
     add: olcSyncRepl
-    olcSyncRepl: rid=001 provider=ldap://openldap-0.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials=Not@SecurePassw0rd searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
-    olcSyncRepl: rid=002 provider=ldap://openldap-1.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials=Not@SecurePassw0rd searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
-    olcSyncRepl: rid=003 provider=ldap://openldap-2.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials=Not@SecurePassw0rd searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
+    olcSyncRepl: rid=001 provider=ldap://openldap-0.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials="${LDAP_CONFIG_ADMIN_PASSWORD}" searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
+    olcSyncRepl: rid=002 provider=ldap://openldap-1.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials="${LDAP_CONFIG_ADMIN_PASSWORD}" searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
+    olcSyncRepl: rid=003 provider=ldap://openldap-2.openldap-headless.default.svc.cluster.local:1389 binddn="cn=admin,cn=config" bindmethod=simple credentials="${LDAP_CONFIG_ADMIN_PASSWORD}" searchbase="cn=config" type=refreshAndPersist retry="60 +" timeout=1 starttls=critical tls_reqcert=never
     -
     add: olcMirrorMode
     olcMirrorMode: TRUE
@@ -153,7 +130,7 @@ data:
       provider=ldap://openldap-0.openldap-headless.default.svc.cluster.local:1389
       binddn=cn=admin,dc=example,dc=org
       bindmethod=simple
-      credentials=Not@SecurePassw0rd
+      credentials="${LDAP_ADMIN_PASSWORD}"
       searchbase=dc=example,dc=org
       type=refreshAndPersist
       interval=00:00:00:10
@@ -167,7 +144,7 @@ data:
       provider=ldap://openldap-1.openldap-headless.default.svc.cluster.local:1389
       binddn=cn=admin,dc=example,dc=org
       bindmethod=simple
-      credentials=Not@SecurePassw0rd
+      credentials="${LDAP_ADMIN_PASSWORD}"
       searchbase=dc=example,dc=org
       type=refreshAndPersist
       interval=00:00:00:10
@@ -181,7 +158,7 @@ data:
       provider=ldap://openldap-2.openldap-headless.default.svc.cluster.local:1389
       binddn=cn=admin,dc=example,dc=org
       bindmethod=simple
-      credentials=Not@SecurePassw0rd
+      credentials="${LDAP_ADMIN_PASSWORD}"
       searchbase=dc=example,dc=org
       type=refreshAndPersist
       interval=00:00:00:10
@@ -341,7 +318,7 @@ spec:
           - name: LDAP_BINDPASS
             valueFrom:
               secretKeyRef:
-                name: openldap-ltb-passwd
+                name: ldap-admin
                 key: LDAP_ADMIN_PASSWORD
           - name: LDAP_BASE_SEARCH
             value: "dc=example,dc=org"
@@ -476,6 +453,29 @@ spec:
               mountPath: "/certs"
             - name: secret-certs
               mountPath: "/tmp-certs"
+        # Render the replication LDIFs with the admin password from Secret "ldap-admin" (not in git).
+        # bitnami applies them only on first init (empty data PVC); perl substitutes literal text.
+        - name: render-replication-ldif
+          image: bitnamilegacy/openldap:2.6.3
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              for f in rep brep; do
+                perl -pe 'BEGIN{for(qw(LDAP_ADMIN_PASSWORD LDAP_CONFIG_ADMIN_PASSWORD)){die "$_ is empty\n" unless length $ENV{$_}; ($v{$_}=$ENV{$_})=~s/(["\\])/\\$1/g}} s/\$\{(LDAP_ADMIN_PASSWORD|LDAP_CONFIG_ADMIN_PASSWORD)\}/$v{$1}/g' /tpl/$f.ldif > /out/$f.ldif
+              done
+              ! grep -q '[$]{LDAP_' /out/rep.ldif /out/brep.ldif
+          envFrom:
+            - secretRef:
+                name: ldap-admin
+          volumeMounts:
+            - name: replication-acls
+              mountPath: /tpl
+              readOnly: true
+            - name: rendered-ldif
+              mountPath: /out
       
       affinity:
         podAffinity:
@@ -511,7 +511,7 @@ spec:
             - configMapRef:
                 name: openldap-env
             - secretRef:
-                name: openldap
+                name: ldap-admin
           resources:
             limits: {}
             requests: {}
@@ -558,13 +558,13 @@ spec:
             - name: replication-acls
               mountPath: /opt/bitnami/openldap/etc/schema/csyncprov.ldif
               subPath: csyncprov.ldif
-            - name: replication-acls
+            - name: rendered-ldif
               mountPath: /opt/bitnami/openldap/etc/schema/rep.ldif
               subPath: rep.ldif
             - name: replication-acls
               mountPath: /opt/bitnami/openldap/etc/schema/bsyncprov.ldif
               subPath: bsyncprov.ldif
-            - name: replication-acls
+            - name: rendered-ldif
               mountPath: /opt/bitnami/openldap/etc/schema/brep.ldif
               subPath: brep.ldif
             - name: replication-acls
@@ -578,6 +578,9 @@ spec:
           emptyDir:
             medium: Memory
         - name: secret-certs
+          emptyDir:
+            medium: Memory
+        - name: rendered-ldif
           emptyDir:
             medium: Memory
   volumeClaimTemplates:

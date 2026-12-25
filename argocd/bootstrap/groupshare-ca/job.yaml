@@ -1,0 +1,94 @@
+# Creates kubeflow/groupshare-webhook-ca-2026 (CA for Issuer groupshare-webhook-ca) and
+# kubeflow/groupshare-webhook-trust (public trust bundle injected into the ValidatingWebhookConfiguration).
+# Same commands as bootstrap_secrets() in cgu/groupshare/scripts/bootstrap.sh; existing Secrets are kept,
+# so re-running on every sync is safe. Runs only inside the cluster: no env.ini, no NFS.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: groupshare-ca-bootstrap
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: groupshare-ca-bootstrap
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: groupshare-ca-bootstrap
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: groupshare-ca-bootstrap
+subjects:
+- kind: ServiceAccount
+  name: groupshare-ca-bootstrap
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: groupshare-ca-bootstrap
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 4
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: groupshare-ca-bootstrap
+      restartPolicy: OnFailure
+      containers:
+      - name: bootstrap
+        image: docker.io/bitnamilegacy/kubectl:1.26.15
+        command: [bash, -ec]
+        args:
+        - |
+          NS="$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)"   # kubeflow (kustomization)
+          CA_SECRET=groupshare-webhook-ca-2026 TRUST_SECRET=groupshare-webhook-trust
+          LEGACY_TLS_SECRET=groupshare-webhook-tls
+          work="$(mktemp -d)"
+          if ! kubectl -n "$NS" get secret "$CA_SECRET" >/dev/null 2>&1; then
+            echo "creating webhook CA Secret $NS/$CA_SECRET"
+            openssl req -x509 -newkey rsa:3072 -nodes -days 1826 \
+              -keyout "$work/ca.key" -out "$work/ca.crt" \
+              -subj "/CN=GroupShare Webhook CA $(date +%Y)/O=CGU" \
+              -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+              -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+            kubectl -n "$NS" create secret tls "$CA_SECRET" --cert="$work/ca.crt" --key="$work/ca.key"
+          else
+            echo "$NS/$CA_SECRET exists, kept"
+          fi
+          if ! kubectl -n "$NS" get secret "$TRUST_SECRET" >/dev/null 2>&1; then
+            kubectl -n "$NS" get secret "$CA_SECRET" -o jsonpath='{.data.tls\.crt}' | base64 -d > "$work/trust.crt"
+            legacy="$(kubectl -n "$NS" get secret "$LEGACY_TLS_SECRET" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+            if [ -n "$legacy" ]; then printf '%s\n' "$legacy" >> "$work/trust.crt"; fi
+            echo "creating public trust Secret $NS/$TRUST_SECRET"
+            kubectl -n "$NS" create secret generic "$TRUST_SECRET" --from-file=ca.crt="$work/trust.crt"
+            kubectl -n "$NS" annotate secret "$TRUST_SECRET" cert-manager.io/allow-direct-injection=true --overwrite
+          else
+            echo "$NS/$TRUST_SECRET exists, kept"
+          fi
+          rm -rf "$work"
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false

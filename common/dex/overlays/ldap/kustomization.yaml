@@ -7,6 +7,8 @@ resources:
 patchesStrategicMerge:
 - config-map.yaml
 #- deployment.yaml
+# bindPW comes from Secret auth/ldap-admin (not in git) via env LDAP_BIND_PW
+- deployment-bind-pw.yaml
 
 configMapGenerator:
 - name: dex
@@ -30,13 +32,6 @@ vars:
     apiVersion: v1
   fieldref:
     fieldpath: data.ldap_bind_dn
-- name: ldap_bind_pw
-  objref:
-    kind: ConfigMap
-    name: dex
-    apiVersion: v1
-  fieldref:
-    fieldpath: data.ldap_bind_pw
 - name: ldap_user_base_dn
   objref:
     kind: ConfigMap

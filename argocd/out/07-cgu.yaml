@@ -1,0 +1,108 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-07-cgu
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '7'
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cgu
+  sources:
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: cgu/monitor
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          group: monitoring.coreos.com
+          kind: ServiceMonitor
+          name: node-resource-monitor-v71
+          namespace: cgu
+        patch: '$patch: delete
+
+          apiVersion: monitoring.coreos.com/v1
+
+          kind: ServiceMonitor
+
+          metadata: {name: node-resource-monitor-v71, namespace: cgu}'
+      - target:
+          group: monitoring.coreos.com
+          kind: PrometheusRule
+        patch: '$patch: delete
+
+          apiVersion: monitoring.coreos.com/v1
+
+          kind: PrometheusRule
+
+          metadata: {name: ignored}'
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: cgu/qnap-controller
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          version: v1
+          kind: ConfigMap
+          name: qnap-config
+          namespace: kubeflow
+        patch: "- op: replace\n  path: /data/ip\n  value: MTkyLjE2OC4xMjMuMTE=          # 192.168.123.11 (no QNAP API there)\n- op: replace\n  path: /data/username\n  value: c2ltLXFuYXAtdXNlcg==          # sim-qnap-user\n- op: replace\n  path: /data/password\n  value: c2ltLXFuYXAtcGFzc3dvcmQ=      # sim-qnap-password"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: cgu/daemonset_watcher
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          group: apps
+          kind: Deployment
+          name: pullimage
+          namespace: pullimage
+        patch: "- op: replace\n  path: /spec/replicas\n  value: 0"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: cgu/notebook-external-access-controller
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+  - kind: ConfigMap
+    name: qnap-config
+    jsonPointers:
+    - /data
+  - kind: ConfigMap
+    name: node-resource-monitor-config
+    jsonPointers:
+    - /data
+  - kind: ConfigMap
+    name: node-resource-monitor-config-v71
+    jsonPointers:
+    - /data

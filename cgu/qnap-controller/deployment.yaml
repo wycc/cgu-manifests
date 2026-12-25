@@ -6,12 +6,12 @@ metadata:
   annotations:
     description: "ConfigMap for QNAP controller. All values must be base64 encoded."
 data:
-  # Values must be base64 encoded
-  # Example:
-  # echo -n "value" | base64
-  ip: "MTIwLjEyNi4yMy43"        # Base64 encoded IP address
-  username: "cW5hcHVzZXI="       # Base64 encoded username
-  password: "UEBzc3cwcmQ="       # Base64 encoded password
+  # Values must be base64 encoded. Left empty on purpose: the real values are not kept in git.
+  #   production: apply.sh / qnap.sh patch them from env.ini (GitHub Environments cgu-25 / cgu-4 / cgu-6)
+  #   simulation: argocd/sim-patches.yaml replaces them with stand-in values
+  ip: ""
+  username: ""
+  password: ""
 ---
 apiVersion: apps/v1
 kind: Deployment

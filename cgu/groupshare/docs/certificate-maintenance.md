@@ -129,7 +129,7 @@ printf 'Public verification files: %s\n' "$TLS_CHECK_DIR"
 主動續期演練：先記錄 revision、serial、Pod UID 與 restartCount，再開啟連續 admission 驗證：
 
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin/groupshare
+cd "$AI_LDAP_ADMIN/groupshare"   # $AI_LDAP_ADMIN = 你 clone AI_LDAP_admin repo 的位置
 python3 scripts/admission-soak.py --namespace TEST_NAMESPACE --notebook TEST_NOTEBOOK \
   --seconds 240 --report /tmp/groupshare-renewal-check.json
 ```

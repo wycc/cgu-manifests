@@ -1,6 +1,9 @@
 
 # Kustomize Best Practices
 
+> **CGU 註記（2026-12）**：這是 Kubeflow 上游的文件。提到 `kfctl`、`app.yaml` 和「正在改用 Kustomize v4」的段落已過時：
+> kfctl 已不再使用，這個 repo 的驗證用 kustomize v5.4.2（和 Argo CD 2.12 內建的版本相同）。其餘的撰寫原則仍可參考。
+
   This doc provides best practices for writing Kubeflow kustomize packages.
 
 <!-- START doctoc generated TOC please keep comment here to allow auto update -->

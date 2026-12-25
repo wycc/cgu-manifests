@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-09-nvidia-device-plugin
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '9'
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nvidia-device-plugin
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  source:
+    repoURL: https://nvidia.github.io/k8s-device-plugin
+    chart: nvidia-device-plugin
+    targetRevision: 0.15.1
+    helm:
+      releaseName: nvdp
+      valuesObject:
+        compatWithCPUManager: true
+        gfd:
+          enabled: true
+        config:
+          map:
+            default: "version: v1\nflags:\n\_\_migStrategy: \"none\"\n\_\_failOnInitError: true\n\_\_nvidiaDriverRoot: \"/\"\n\_\_plugin:\n\_\_\_\_passDeviceSpecs: false\n\_\_\_\_deviceListStrategy: \"envvar\"\n\_\_\_\_deviceIDStrategy: \"uuid\"\nsharing:\n  mps:\n    renameByDefault: false\n    failRequestsGreaterThanOne: true\n    resources:\n      - name: nvidia.com/gpu\n        replicas: 3\n"
+            nomps: "version: v1\nflags:\n\_\_migStrategy: \"none\"\n\_\_failOnInitError: true\n\_\_nvidiaDriverRoot: \"/\"\n\_\_plugin:\n\_\_\_\_passDeviceSpecs: false\n\_\_\_\_deviceListStrategy: \"envvar\"\n\_\_\_\_deviceIDStrategy: \"uuid\"\n"
