@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- rbac.yaml
+- backend.yaml
+- frontend.yaml
+- ingress.yaml
+# 以 subPath 掛載、覆蓋映像檔裡的同名檔案；改了要重啟 backend 才會生效（deploy.sh 會處理）
+configMapGenerator:
+- name: gpu-monitor-backend-source-overrides
+  namespace: monitoring
+  files:
+  - backend-source/config.py
+  - backend-source/gpu_service.py
+  - backend-source/k8s_client.py
+  - backend-source/models.py
+generatorOptions:
+  disableNameSuffixHash: true

@@ -1,0 +1,167 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gpu-monitor-backend-config
+  namespace: monitoring
+  labels:
+    app: gpu-monitor
+    component: backend
+data:
+  CACHE_TTL: '10'
+  LOG_LEVEL: INFO
+  USE_INCLUSTER_CONFIG: 'true'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-monitor-backend
+  namespace: monitoring
+  labels:
+    app: gpu-monitor
+    component: backend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: gpu-monitor
+      component: backend
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: gpu-monitor
+        component: backend
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: DoesNotExist
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - gpu-monitor
+                - key: component
+                  operator: In
+                  values:
+                  - backend
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      containers:
+      - env:
+        - name: USE_INCLUSTER_CONFIG
+          value: 'true'
+        - name: CACHE_TTL
+          value: '30'
+        - name: LOG_LEVEL
+          value: INFO
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        - name: GPU_METRICS_AVERAGE_WINDOW_SECONDS
+          value: '3600'
+        image: cguaicadmin/gpu-monitor-backend:latest
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 6
+          httpGet:
+            path: /api/v1/health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 30
+          successThreshold: 1
+          timeoutSeconds: 10
+        name: backend
+        ports:
+        - containerPort: 8000
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /api/v1/health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 3
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+        startupProbe:
+          failureThreshold: 6
+          httpGet:
+            path: /api/v1/health
+            port: http
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 3
+        volumeMounts:
+        - mountPath: /app/app/models.py
+          name: backend-source-overrides
+          readOnly: true
+          subPath: models.py
+        - mountPath: /app/app/k8s_client.py
+          name: backend-source-overrides
+          readOnly: true
+          subPath: k8s_client.py
+        - mountPath: /app/app/config.py
+          name: backend-source-overrides
+          readOnly: true
+          subPath: config.py
+        - mountPath: /app/app/gpu_service.py
+          name: backend-source-overrides
+          readOnly: true
+          subPath: gpu_service.py
+      securityContext:
+        fsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+      serviceAccountName: gpu-monitor
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      volumes:
+      - configMap:
+          defaultMode: 420
+          name: gpu-monitor-backend-source-overrides
+        name: backend-source-overrides
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpu-monitor-backend
+  namespace: monitoring
+  labels:
+    app: gpu-monitor
+    component: backend
+spec:
+  ports:
+  - name: http
+    port: 8000
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: gpu-monitor
+    component: backend
+  type: ClusterIP
