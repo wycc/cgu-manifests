@@ -1,0 +1,67 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: kubeflow-profile-virtualservice-paths
+  annotations:
+    policies.kyverno.io/title: Restrict gateway routes in Kubeflow profiles
+    policies.kyverno.io/description: >-
+      使用者 namespace 中綁定 Istio Gateway 的 VirtualService，只能路由自己 namespace 的路徑
+      (/notebook/<ns>/、/pvcviewers/<ns>/、/pub/notebook/<ns>/)，避免攔截其他使用者的流量或登入 cookie。
+spec:
+  validationFailureAction: Enforce  # SECURITY_POLICY_ACTION (apply.sh syncs this from env.ini)
+  background: false
+  failurePolicy: Fail
+  webhookTimeoutSeconds: 10
+  rules:
+  - name: gateway-routes-own-namespace-only
+    match:
+      any:
+      - resources:
+          kinds: ["networking.istio.io/*/VirtualService"]
+          operations: ["CREATE", "UPDATE"]
+          namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: kubeflow-profile
+    exclude:
+      any:
+      - subjects:
+        - kind: Group
+          name: system:masters
+    preconditions:
+      all:
+      - key: "{{ length(request.object.spec.gateways[?@ != 'mesh'] || `[]`) }}"
+        operator: GreaterThan
+        value: 0
+    validate:
+      message: "綁定 Gateway 的 VirtualService 只能使用 /notebook/{{request.namespace}}/、/pvcviewers/{{request.namespace}}/ 或 /pub/notebook/{{request.namespace}}/ 開頭的 uri.prefix，且不可使用 tcp/tls 路由或無條件的 http 路由。"
+      foreach:
+      - list: "[request.object]"
+        deny:
+          conditions:
+            any:
+            - key: "{{ length(element.spec.tcp || `[]`) }}"
+              operator: GreaterThan
+              value: 0
+            - key: "{{ length(element.spec.tls || `[]`) }}"
+              operator: GreaterThan
+              value: 0
+      - list: "request.object.spec.http || `[]`"
+        deny:
+          conditions:
+            any:
+            - key: "{{ length(element.match || `[]`) }}"
+              operator: Equals
+              value: 0
+      - list: "request.object.spec.http[].match[] || `[]`"
+        deny:
+          conditions:
+            all:
+            - key: "{{ starts_with(element.uri.prefix || '', join('', ['/notebook/', request.namespace, '/'])) }}"
+              operator: Equals
+              value: false
+            - key: "{{ starts_with(element.uri.prefix || '', join('', ['/pvcviewers/', request.namespace, '/'])) }}"
+              operator: Equals
+              value: false
+            - key: "{{ starts_with(element.uri.prefix || '', join('', ['/pub/notebook/', request.namespace, '/'])) }}"
+              operator: Equals
+              value: false
