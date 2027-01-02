@@ -4,7 +4,11 @@ metadata:
   name: pullimage
   namespace: pullimage
 spec:
+  # 刻意停用 pullimage 的叢集，執行 apply.sh 前要在 env.ini 設 APPLY_SKIP_NAMESPACES=pullimage，否則會被啟動
   replicas: 1
+  # 先停舊版再啟動新版，避免兩個版本同時建立／刪除 Job
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: pullimage
@@ -16,5 +20,9 @@ spec:
       serviceAccountName: pullimage-sa
       containers:
         - name: pullimage
-          image: cguaicadmin/pullimage:V1.0.0
+          image: cguaicadmin/pullimage:V1.0.1
           imagePullPolicy: Always
+          env:
+            # 只容忍 GPU 節點的 taint，不在控制平面預拉映像（Notebook 不會排到那裡，且可能塞滿 etcd 所在的磁碟）
+            - name: TOLERATE_TAINT_KEYS
+              value: restricted-gpu
