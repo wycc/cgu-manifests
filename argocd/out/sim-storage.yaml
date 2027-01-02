@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-sim-storage
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kf-storage
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  source:
+    repoURL: https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner/
+    chart: nfs-subdir-external-provisioner
+    targetRevision: 4.0.18
+    helm:
+      releaseName: nfs-subdir-external-provisioner
+      valuesObject:
+        nfs:
+          server: 192.168.123.11
+          path: /srv/nfs/shared
+        storageClass:
+          name: nfs-client
+          defaultClass: true
+          archiveOnDelete: false

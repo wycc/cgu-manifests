@@ -1,0 +1,132 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-05-kubeflow-apps
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '5'
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kubeflow
+  sources:
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/katib/upstream/installs/katib-with-kubeflow
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          kind: PersistentVolumeClaim
+        patch: "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n  name: any\n"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/centraldashboard/upstream/overlays/kserve
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/admission-webhook/upstream/overlays/cert-manager
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/jupyter/jupyter-web-app/upstream/overlays/istio
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          version: v1
+          kind: ConfigMap
+          name: jupyter-web-app-config
+          namespace: kubeflow
+        patch: "- op: replace\n  path: /data/sample_pv.yaml\n  value: |\n    apiVersion: v1\n    kind: PersistentVolume\n    metadata:\n      name: pvc-f0186330-ff26-4b6c-9ac3-6a63474041e9\n    spec:\n      accessModes:\n      - ReadWriteOnce\n      capacity:\n        storage: 10Gi\n      mountOptions:\n      - fsc\n      nfs:\n        path: /srv/nfs/shared/kubeflow-user-example-com-sdsafsa-volume-pvc-f0186330-ff26-4b6c-9ac3-6a63474041e9\n        server: 192.168.123.11\n      persistentVolumeReclaimPolicy: Retain\n      storageClassName: nfs-client\n      volumeMode: Filesystem"
+      - target:
+          group: apps
+          kind: Deployment
+          name: jupyter-web-app-deployment
+          namespace: kubeflow
+        patch: "- op: add\n  path: /spec/template/spec/containers/0/volumeMounts/-\n  value:\n    name: config-volume\n    mountPath: /src/apps/common/yaml/sample_pv.yaml\n    subPath: sample_pv.yaml\n    readOnly: true"
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/jupyter/notebook-controller/upstream/overlays/kubeflow
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/profiles/upstream/overlays/kubeflow
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/pvcviewer-controller/upstream/base
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/volumes-web-app/upstream/overlays/istio
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/tensorboard/tensorboard-controller/upstream/overlays/kubeflow
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/tensorboard/tensorboards-web-app/upstream/overlays/istio
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: apps/training-operator/upstream/overlays/kubeflow
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+  - kind: PersistentVolumeClaim
+    jsonPointers:
+    - /spec
+  - kind: ConfigMap
+    name: kubeflow-announcements
+    jsonPointers:
+    - /data

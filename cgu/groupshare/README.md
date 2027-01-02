@@ -52,7 +52,7 @@
   - `notebook-template-groupshare.yaml`: 舊版標籤式範例模板，不在 kustomization 內
 
 - `scripts/`
-  - `bootstrap.sh nfs|webhook`: kustomize 無法表達的前置作業（NFS 根目錄、webhook CA 與 trust Secret）；可重複執行，不覆蓋既有物件
+  - `bootstrap.sh nfs|secrets|vwc|webhook`: kustomize 無法表達的前置作業（NFS 根目錄、webhook CA 與 trust Secret）；可重複執行，不覆蓋既有物件
   - `check.sh`: 部署後唯讀檢查，含「需重啟才會套用新掛載」的 Notebook Pod 清單
   - `export-to-cgu-manifests.sh`: 把本目錄同步到 cgu-manifests（本 repository 為唯一來源）
 
@@ -74,14 +74,14 @@
 ## 快速測試
 
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin/groupshare
+cd "$AI_LDAP_ADMIN/groupshare"   # $AI_LDAP_ADMIN = 你 clone AI_LDAP_admin repo 的位置
 python -m unittest discover -s tests -p 'test_*.py'
 python -m py_compile controller/app.py controller/parser.py webhook/app.py webhook/rules.py
 ```
 
 ## 部署
 
-正式環境由 cgu-manifests 的 `apply.sh` 部署，它會依序執行 `scripts/bootstrap.sh nfs`、整體 kustomize、`scripts/bootstrap.sh webhook` 與 `scripts/check.sh`。只更新 GroupShare 時：
+正式環境由 cgu-manifests 的 `apply.sh` 部署，它會依序執行 `scripts/bootstrap.sh nfs`、`secrets`、`vwc`、整體 kustomize、`scripts/bootstrap.sh webhook` 與 `scripts/check.sh`。只更新 GroupShare 時：
 
 ```bash
 bash groupshare/scripts/export-to-cgu-manifests.sh /path/to/cgu-manifests   # 先同步程式與 manifest
@@ -91,7 +91,7 @@ kubectl apply -k cgu/groupshare && kubectl apply -k cgu/namespace_share
 bash cgu/groupshare/scripts/check.sh env.ini
 ```
 
-不要只為 GroupShare 執行整個 `apply.sh`：它會刪除並重建 `istio-ingressgateway`，造成全體使用者短暫斷線。
+不要只為 GroupShare 執行整個 `apply.sh`：它會套用所有元件，有變動的都會重啟；`istio-ingressgateway` 的 Service 類型不是 ClusterIP 時還會刪除重建，造成全體使用者短暫斷線。
 
 ## 群組變更與既有 Notebook
 

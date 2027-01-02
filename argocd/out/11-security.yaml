@@ -1,0 +1,44 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-11-security
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+  annotations:
+    argocd.argoproj.io/sync-wave: '11'
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: cgu-sim
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kubeflow
+  sources:
+  - repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: cgu/security
+    kustomize:
+      images:
+      - gcr.io/kubebuilder/kube-rbac-proxy=quay.io/brancz/kube-rbac-proxy
+      - docker.io/cguaicadmin/ldap_backend:v2611200123
+      patches:
+      - target:
+          group: kyverno.io
+          kind: ClusterPolicy
+          name: kubeflow-profile-volumes
+        patch: "- op: test\n  path: /spec/rules/1/name\n  value: nfs-only-approved-paths\n- op: replace\n  path: /spec/rules/1/validate/foreach/0/deny/conditions/any/0/value\n  value: \"192.168.123.11\""
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+    - RespectIgnoreDifferences=true
+    - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

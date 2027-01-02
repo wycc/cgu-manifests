@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cgu-sim
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: '-2'
+spec:
+  description: CGU Kubeflow (alfred141/cgu-manifests) on the simulation cluster
+  sourceRepos:
+  - https://github.com/alfred141/cgu-manifests.git
+  - https://nvidia.github.io/k8s-device-plugin
+  - https://kyverno.github.io/kyverno
+  - https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner/
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: '*'
+  clusterResourceWhitelist:
+  - group: '*'
+    kind: '*'

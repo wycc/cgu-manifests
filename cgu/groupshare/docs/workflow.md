@@ -54,14 +54,14 @@ kubectl apply -f deploy/validating-webhook-configuration.yaml
 
 2.1 如果這次有改 `AI_LDAP_admin/api/views.py`（Profile annotation 寫入邏輯）
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin
+cd "$AI_LDAP_ADMIN"   # 你 clone AI_LDAP_admin repo 的位置
 kubectl apply -f full-stack-deployment.yaml
 kubectl -n ldap rollout status deployment/backend-deployment --timeout=180s
 ```
 
 2.2 如果這次有改 backend 程式且需要發新映像（建議）
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin
+cd "$AI_LDAP_ADMIN"   # 你 clone AI_LDAP_admin repo 的位置
 
 # 建議用新 tag，不要覆蓋舊 tag
 export BACKEND_IMAGE=docker.io/cguaicadmin/ldap_backend

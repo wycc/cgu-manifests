@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cgu-root
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: cgu-kubeflow
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/alfred141/cgu-manifests.git
+    targetRevision: argocd-10-layers
+    path: argocd/out
+    directory:
+      include: '*.yaml'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

@@ -3,13 +3,15 @@
 # Existing objects are never replaced, so re-running on a working cluster changes nothing.
 #
 #   QNAP_IP=... QNAP_MOUNT=... bash bootstrap.sh nfs    # before `kubectl apply -k`
-#   bash bootstrap.sh secrets                           # before `kubectl apply -k` (no-op without the kubeflow namespace)
+#   bash bootstrap.sh secrets                           # before `kubectl apply -k` (creates the kubeflow namespace when missing)
 #   bash bootstrap.sh vwc                               # before `kubectl apply -k` (no-op unless upgrading an old deployment)
 #   bash bootstrap.sh webhook                           # after `kubectl apply -k`
 #
 # nfs:     create QNAP_MOUNT and QNAP_MOUNT/_namespaces on the NFS server when missing (the backend
 #          and every notebook mount them; a missing directory blocks Pod start).
-# secrets: create the webhook CA Secret and the public trust Secret when absent. When an older
+# secrets: create the webhook CA Secret and the public trust Secret when absent. On a new cluster it
+#          first creates the namespace from the repo's own manifest, so the webhook Pods find their
+#          certificate at once instead of running into the Deployment's 600 s deadline. When an older
 #          deployment's self-signed Secret exists, its CA is kept in the trust bundle so webhook Pods
 #          still serving the old certificate stay trusted during the rollout.
 # vwc:     upgrading from a deployment whose ValidatingWebhookConfiguration was applied with
@@ -57,9 +59,14 @@ bootstrap_nfs() {
 }
 
 bootstrap_secrets() {
-  if ! kubectl get namespace "$NS" >/dev/null 2>&1; then
-    log "namespace $NS not created yet; secrets are created after the first apply"
-    return 0
+  local err
+  if ! err="$(kubectl get namespace "$NS" 2>&1 >/dev/null)"; then
+    case "$err" in
+      *"(NotFound)"*)
+        log "creating namespace $NS"
+        kubectl apply -f "$HERE/../../../common/kubeflow-namespace/base/namespace.yaml" || return 1 ;;
+      *) log "cannot read namespace $NS: $err"; return 1 ;;
+    esac
   fi
   local work
   work="$(mktemp -d)"
@@ -78,6 +85,9 @@ bootstrap_secrets() {
 
   if ! kubectl -n "$NS" get secret "$TRUST_SECRET" >/dev/null 2>&1; then
     kubectl -n "$NS" get secret "$CA_SECRET" -o jsonpath='{.data.tls\.crt}' | base64 -d > "$work/trust.crt"
+    if [ ! -s "$work/trust.crt" ]; then
+      log "cannot read the CA from Secret $NS/$CA_SECRET; run this again"; rm -rf "$work"; return 1
+    fi
     local legacy
     legacy="$(kubectl -n "$NS" get secret "$LEGACY_TLS_SECRET" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d 2>/dev/null)"
     if [ -n "$legacy" ]; then
@@ -86,7 +96,13 @@ bootstrap_secrets() {
     fi
     log "creating public trust Secret $NS/$TRUST_SECRET"
     kubectl -n "$NS" create secret generic "$TRUST_SECRET" --from-file=ca.crt="$work/trust.crt" || { rm -rf "$work"; return 1; }
-    kubectl -n "$NS" annotate secret "$TRUST_SECRET" cert-manager.io/allow-direct-injection=true --overwrite
+  fi
+  # Outside the block above: an interrupted run may have created the Secret without the annotation, and
+  # cert-manager then never injects the CA (the webhook would reject every Notebook change).
+  if [ "$(kubectl -n "$NS" get secret "$TRUST_SECRET" \
+      -o jsonpath='{.metadata.annotations.cert-manager\.io/allow-direct-injection}')" != true ]; then
+    kubectl -n "$NS" annotate secret "$TRUST_SECRET" cert-manager.io/allow-direct-injection=true --overwrite \
+      || { rm -rf "$work"; return 1; }
   fi
   rm -rf "$work"
 }

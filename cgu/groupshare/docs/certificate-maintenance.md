@@ -129,7 +129,7 @@ printf 'Public verification files: %s\n' "$TLS_CHECK_DIR"
 主動續期演練：先記錄 revision、serial、Pod UID 與 restartCount，再開啟連續 admission 驗證：
 
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin/groupshare
+cd "$AI_LDAP_ADMIN/groupshare"   # $AI_LDAP_ADMIN = 你 clone AI_LDAP_admin repo 的位置
 python3 scripts/admission-soak.py --namespace TEST_NAMESPACE --notebook TEST_NOTEBOOK \
   --seconds 240 --report /tmp/groupshare-renewal-check.json
 ```
@@ -162,7 +162,7 @@ kubectl -n kubeflow rollout status deployment/groupshare-validating-webhook --ti
 
 VWC manifest 不設定 `caBundle`，由 cainjector 依 `inject-ca-from-secret` 從 `groupshare-webhook-trust` 注入；若 manifest 寫入 `caBundle: ""`，每次 apply 都會清空信任並擋下所有 Notebook 建立與修改。
 
-新叢集沒有 CA 與 trust Secret 時，由 `scripts/bootstrap.sh webhook` 建立（只在不存在時建立，不會覆蓋既有 CA），並在有 Prometheus Operator CRD 時套用 [webhook-certificate-monitoring.yaml](../deploy/webhook-certificate-monitoring.yaml)。
+新叢集沒有 CA 與 trust Secret 時，`apply.sh` 會在部署前由 `scripts/bootstrap.sh secrets` 建立（namespace `kubeflow` 不存在時一併建立；只在不存在時建立，不會覆蓋既有 CA）。部署後的 `scripts/bootstrap.sh webhook` 會再確認一次，並在有 Prometheus Operator CRD 時套用 [webhook-certificate-monitoring.yaml](../deploy/webhook-certificate-monitoring.yaml)。
 
 ### 應用程式回復
 

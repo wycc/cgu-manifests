@@ -1,0 +1,4 @@
+# Simulation-only image overrides, maintained by .github/workflows/images.yml.
+# Each entry: <image name in the manifests>=<CI-built image>:<tag>  (kustomize `images` syntax).
+# Edit by hand only to roll back; then run `python3 argocd/gen.py` and commit argocd/.
+[]

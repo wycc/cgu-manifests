@@ -125,7 +125,7 @@ NamespaceShare 的目標：
 ## 快速測試
 
 ```bash
-cd /home/mark/work/AI_Centre_Admin/AI_LDAP_admin
+cd "$AI_LDAP_ADMIN"   # 你 clone AI_LDAP_admin repo 的位置
 python -m unittest api.tests groupshare.tests.webhook.test_rules namespace_share.tests.controller.test_parser
 python -m py_compile \
   api/views.py \

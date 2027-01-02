@@ -1,7 +1,13 @@
 import os
+import sys
 import base64
 
-f=open('env.ini')
+try:
+    f=open('env.ini')
+except OSError as e:
+    sys.exit(f"Cannot read env.ini in {os.getcwd()}: {e.strerror}; addqnap.py changed nothing.\n"
+             "Run this in the cgu-manifests directory. New cluster: cp env.ini.example env.ini && chmod 600 env.ini,\n"
+             "then fill in the values of this cluster. Existing cluster: put back its own env.ini.")
 ip = ''
 username=''
 password=''
@@ -15,8 +21,7 @@ for l in f.read().split("\n"):
         password = ff[1].strip()
 
 if ip =='' or username=='' or password=='':
-    print("QNAP configuration is not defined")
-    os.exit(-1)
+    sys.exit("QNAP_IP, QNAP_USERNAME or QNAP_PASSWORD is not defined in env.ini; addqnap.py changed nothing.")
 
 ip = base64.b64encode(ip.encode('UTF-8')).decode('UTF-8')
 username = base64.b64encode(username.encode('UTF-8')).decode('UTF-8')
